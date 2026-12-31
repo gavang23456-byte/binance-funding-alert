@@ -38,7 +38,7 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError):
         previous = {}
 
-    url = "https://fapi.binance.com/fapi/v1/premiumIndex"
+    url = "https://fapi.binance.info/fapi/v1/premiumIndex"
     req = urllib.request.Request(
         url, headers={"User-Agent": "FundingMonitor/1.0"}
     )
