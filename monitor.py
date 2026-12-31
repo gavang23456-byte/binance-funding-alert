@@ -1,11 +1,9 @@
 import os
-import time
 import json
 import urllib.request
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 
-# 8 cặp theo dõi - có thể chỉnh sửa
 SYMBOLS = [
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",
     "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT"
@@ -14,23 +12,15 @@ SYMBOLS = [
 USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
 
-last_state = {}
+STATE_FILE = "funding_state.json"
 
 def send_alert(symbol, rate):
-    message = (
-        f"{symbol}\n"
-        f"Funding Rate: {rate * 100:.5f}%\n"
-        f"Funding đang chuyển sang ÂM!"
-    )
-
     data = urllib.parse.urlencode({
         "token": APP_TOKEN,
         "user": USER_KEY,
-        "title": "🚨 BINANCE FUNDING ÂM",
-        "message": message,
-        "priority": 2,
-        "retry": 60,
-        "expire": 3600
+        "title": "BINANCE FUNDING AM",
+        "message": f"{symbol}\nFunding: {rate * 100:.5f}%\nFunding dang am!",
+        "priority": 1
     }).encode()
 
     req = urllib.request.Request(
@@ -39,11 +29,16 @@ def send_alert(symbol, rate):
     )
 
     with urllib.request.urlopen(req, timeout=15) as response:
-        print("Pushover:", response.status, symbol)
+        print("Alert:", symbol, response.status)
 
-def check_funding():
+def main():
+    try:
+        with open(STATE_FILE, "r") as f:
+            previous = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        previous = {}
+
     url = "https://fapi.binance.com/fapi/v1/premiumIndex"
-
     req = urllib.request.Request(
         url, headers={"User-Agent": "FundingMonitor/1.0"}
     )
@@ -52,6 +47,7 @@ def check_funding():
         rows = json.loads(response.read().decode())
 
     rates = {x["symbol"]: float(x["lastFundingRate"]) for x in rows}
+    current = {}
 
     for symbol in SYMBOLS:
         if symbol not in rates:
@@ -59,24 +55,19 @@ def check_funding():
 
         rate = rates[symbol]
         negative = rate < 0
+        current[symbol] = negative
 
-        print(
-            datetime.now().isoformat(),
-            symbol,
-            f"{rate * 100:.5f}%"
-        )
+        print(datetime.now(timezone.utc).isoformat(), symbol, rate)
 
-        previous = last_state.get(symbol)
-
-        if negative and previous is not True:
+        if negative and previous.get(symbol) is False:
             send_alert(symbol, rate)
 
-        last_state[symbol] = negative
+        # Lần đầu chưa có trạng thái: nếu đang âm thì cũng báo
+        if negative and symbol not in previous:
+            send_alert(symbol, rate)
 
-while True:
-    try:
-        check_funding()
-    except Exception as e:
-        print("Lỗi:", str(e))
+    with open(STATE_FILE, "w") as f:
+        json.dump(current, f)
 
-    time.sleep(30)
+if __name__ == "__main__":
+    main()
