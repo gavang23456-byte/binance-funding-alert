@@ -6,5 +6,11 @@
   "ETHUSDT": false,
   "LINKUSDT": false,
   "SOLUSDT": true,
-  "XRPUSDT": true
+  "XRPUSDT": true,
+  "AIGENSYNUSDT": false,
+  "CFGUSDT": false,
+  "HAEDALUSDT": false,
+  "HOMEUSDT": false,
+  "RAREUSDT": false,
+  "VANAUSDT": false
 }
