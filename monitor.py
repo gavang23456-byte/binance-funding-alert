@@ -19,7 +19,7 @@ USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
 
 STATE_FILE = "funding_state.json"
-API_URL = "https://api-dev.pipai.org/fapi/v1/premiumIndex"
+API_URL = "https://api-dev.pipai.org/funding/rates"
 
 
 def send_alert(symbol, rate):
@@ -63,7 +63,7 @@ def main():
         rows = [rows]
 
     rates = {
-        item["symbol"]: float(item["lastFundingRate"])
+        item["symbol"]: float(item["fundingRate"])
         for item in rows
         if "symbol" in item and "lastFundingRate" in item
     }
