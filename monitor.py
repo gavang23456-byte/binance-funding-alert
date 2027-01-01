@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 
 # =====================================
 # TEST MODE
-# True  = Send a test notification
-# False = Monitor real funding changes
+# True  = Send fake test notification
+# False = Monitor real funding
 # =====================================
 
-TEST_ALERT = True
+TEST_ALERT = False
 
 SYMBOLS = [
     "0GUSDT",
@@ -46,12 +46,6 @@ def api_get(endpoint, params=None):
 
 
 def send_alert(symbol, rate, test=False):
-    message = (
-        symbol + "\n"
-        + "Funding: " + str(round(rate * 100, 6)) + "%\n"
-        + "FUNDING RATE NEGATIVE!"
-    )
-
     if test:
         message = (
             symbol + "\n"
@@ -59,6 +53,12 @@ def send_alert(symbol, rate, test=False):
             + "Funding giả lập hiện tại: -0.001000%\n"
             + "FUNDING RATE NEGATIVE!\n"
             + "THIS IS A TEST ALERT"
+        )
+    else:
+        message = (
+            symbol + "\n"
+            + "Funding: " + str(round(rate * 100, 6)) + "%\n"
+            + "FUNDING RATE NEGATIVE!"
         )
 
     payload = urllib.parse.urlencode({
@@ -86,7 +86,8 @@ def send_alert(symbol, rate, test=False):
 def main():
 
     # =====================================
-    # TEST ALERT - DOES NOT TOUCH REAL STATE
+    # TEST ALERT
+    # Does not read or modify funding state
     # =====================================
 
     if TEST_ALERT:
