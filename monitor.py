@@ -6,14 +6,14 @@ import urllib.parse
 from datetime import datetime, timezone
 
 SYMBOLS = [
-    "BTCUSDT",
-    "ETHUSDT",
-    "BNBUSDT",
-    "SOLUSDT",
-    "XRPUSDT",
-    "DOGEUSDT",
-    "ADAUSDT",
-    "LINKUSDT"
+    "OGUSDT",
+    "HOMEUSDT",
+    "BABYUSDT",
+    "RAREUSDT",
+    "HAEDALUSDT",
+    "CFGUSDT",
+    "AIGENSYNUSDT",
+    "VANAUSDT"
 ]
 
 API_URL = "https://www.carryroom.com/api/v1/latest"
