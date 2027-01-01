@@ -18,10 +18,10 @@ SYMBOLS = [
 
 API_URL = "https://www.carryroom.com/api/v1/latest"
 
+STATE_FILE = "funding_state.json"
+
 USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
-
-STATE_FILE = "funding_state.json"
 
 
 def send_alert(symbol, rate):
@@ -37,72 +37,69 @@ def send_alert(symbol, rate):
         "priority": 1
     }).encode()
 
-    req = urllib.request.Request(
+    request = urllib.request.Request(
         "https://api.pushover.net/1/messages.json",
         data=data
     )
 
-    with urllib.request.urlopen(req, timeout=20) as response:
+    with urllib.request.urlopen(request, timeout=20) as response:
         print("Pushover:", symbol, response.status)
 
 
 def main():
+    # Load previous states
     try:
-        with open(STATE_FILE, "r") as f:
-            previous = json.load(f)
+        with open(STATE_FILE, "r") as file:
+            previous = json.load(file)
     except (FileNotFoundError, json.JSONDecodeError):
         previous = {}
 
-    req = urllib.request.Request(
+    # Fetch market data
+    request = urllib.request.Request(
         API_URL,
         headers={"User-Agent": "Mozilla/5.0"}
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30) as response:
             data = json.loads(response.read().decode())
-    except urllib.error.HTTPError as e:
-        print("API HTTP error:", e.code)
-        print(e.read().decode(errors="replace")[:1000])
+    except urllib.error.HTTPError as error:
+        print("API HTTP error:", error.code)
+        print(error.read().decode(errors="replace")[:1000])
         raise
 
     rows = data.get("rows", [])
 
     if not rows:
-        raise RuntimeError(
-            "API khong tra ve du lieu. Hay kiem tra response."
-        )
+        raise RuntimeError("API khong tra ve du lieu")
 
     print("Total rows:", len(rows))
-print("VENUES:", sorted(set(
-    str(x.get("venue")) for x in rows
-)))
 
-print("BINANCE ROWS:", [
-    x for x in rows
-    if "binance" in str(x.get("venue", "")).lower()
-][:5])
+    # Debug venue and symbol information
+    venues = sorted(set(
+        str(item.get("venue", "")) for item in rows
+    ))
 
-print("BTC ROWS:", [
-    x for x in rows
-    if "BTC" in str(x.get("symbol", "")).upper()
-][:5])
+    print("Available venues:", venues)
+
+    binance_rows = [
+        item for item in rows
+        if "binance" in str(item.get("venue", "")).lower()
+    ]
+
+    print("Binance rows:", len(binance_rows))
+
+    # Extract rates
     rates = {}
 
-    for item in rows:
+    for item in binance_rows:
         symbol = str(item.get("symbol", "")).upper()
-        venue = str(item.get("venue", "")).lower()
         rate = item.get("funding_rate_8h")
 
-        if symbol not in SYMBOLS or rate is None:
-            continue
+        if symbol in SYMBOLS and rate is not None:
+            rates[symbol] = float(rate)
 
-        # Chỉ lấy dữ liệu Binance
-        if "binance" not in venue:
-            continue
-
-        rates[symbol] = float(rate)
-
+    # Check each symbol
     current = previous.copy()
     found = 0
 
@@ -112,6 +109,7 @@ print("BTC ROWS:", [
             continue
 
         found += 1
+
         rate = rates[symbol]
         negative = rate < 0
 
@@ -121,19 +119,22 @@ print("BTC ROWS:", [
             f"{rate * 100:.5f}%"
         )
 
+        # Alert only when entering negative funding
         if negative and previous.get(symbol) is not True:
             send_alert(symbol, rate)
 
         current[symbol] = negative
 
     if found == 0:
-        raise RuntimeError(
-            "Khong tim thay coin Binance. "
-            "Hay xem Sample row trong log."
+raise RuntimeError(
+            "Khong tim thay Binance symbols. "
+            "Kiem tra Available venues trong log."
         )
 
-    with open(STATE_FILE, "w") as f:
-        json.dump(current, f, indent=2)
+    # Save states
+    with open(STATE_FILE, "w") as file:
+        json.dump(current, file, indent=2)
+
     print("SUCCESS - Checked", found, "symbols")
 
 
