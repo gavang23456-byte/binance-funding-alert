@@ -16,7 +16,7 @@ SYMBOLS = [
     "LINKUSDT"
 ]
 
-API_URL = "https://www.carryroom.com/api/v1/latest?venues=binance_perp"
+API_URL = "https://www.carryroom.com/api/v1/latest"
 
 USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
@@ -55,7 +55,7 @@ def main():
 
     req = urllib.request.Request(
         API_URL,
-        headers={"User-Agent": "FundingMonitor/1.0"}
+        headers={"User-Agent": "Mozilla/5.0"}
     )
 
     try:
@@ -66,24 +66,31 @@ def main():
         print(e.read().decode(errors="replace")[:1000])
         raise
 
-    if data.get("unreadable_venue_tokens"):
-        raise RuntimeError(
-            "Carryroom khong nhan dien duoc Binance venue"
-        )
-
     rows = data.get("rows", [])
 
     if not rows:
-        raise RuntimeError("API khong tra ve du lieu Funding Rate")
+        raise RuntimeError(
+            "API khong tra ve du lieu. Hay kiem tra response."
+        )
+
+    print("Total rows:", len(rows))
+    print("Sample row:", json.dumps(rows[0], ensure_ascii=False)[:1500])
 
     rates = {}
 
     for item in rows:
-        symbol = item.get("symbol")
+        symbol = str(item.get("symbol", "")).upper()
+        venue = str(item.get("venue", "")).lower()
         rate = item.get("funding_rate_8h")
 
-        if symbol and rate is not None:
-            rates[symbol] = float(rate)
+        if symbol not in SYMBOLS or rate is None:
+            continue
+
+        # Chỉ lấy dữ liệu Binance
+        if "binance" not in venue:
+            continue
+
+        rates[symbol] = float(rate)
 
     current = previous.copy()
     found = 0
@@ -109,12 +116,14 @@ def main():
         current[symbol] = negative
 
     if found == 0:
-        raise RuntimeError("Khong tim thay 8 cap coin trong du lieu")
+        raise RuntimeError(
+            "Khong tim thay coin Binance. "
+            "Hay xem Sample row trong log."
+        )
 
     with open(STATE_FILE, "w") as f:
         json.dump(current, f, indent=2)
-
-    print("SUCCESS - Checked", found, "symbols")
+print("SUCCESS - Checked", found, "symbols")
 
 
 if __name__ == "__main__":
