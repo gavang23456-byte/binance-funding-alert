@@ -74,8 +74,19 @@ def main():
         )
 
     print("Total rows:", len(rows))
-    print("Sample row:", json.dumps(rows[0], ensure_ascii=False)[:1500])
+print("VENUES:", sorted(set(
+    str(x.get("venue")) for x in rows
+)))
 
+print("BINANCE ROWS:", [
+    x for x in rows
+    if "binance" in str(x.get("venue", "")).lower()
+][:5])
+
+print("BTC ROWS:", [
+    x for x in rows
+    if "BTC" in str(x.get("symbol", "")).upper()
+][:5])
     rates = {}
 
     for item in rows:
