@@ -123,7 +123,7 @@ def main():
 
     with open(STATE_FILE, "w") as f:
         json.dump(current, f, indent=2)
-print("SUCCESS - Checked", found, "symbols")
+    print("SUCCESS - Checked", found, "symbols")
 
 
 if __name__ == "__main__":
