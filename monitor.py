@@ -1,4 +1,3 @@
-
 import os
 import json
 import urllib.request
@@ -6,14 +5,8 @@ import urllib.parse
 from datetime import datetime, timezone
 
 SYMBOLS = [
-    "OGUSDT",
-    "HOMEUSDT",
-    "BABYUSDT",
-    "RAREUSDT",
-    "HAEDALUSDT",
-    "CFGUSDT",
-    "AIGENSYNUSDT",
-    "VANAUSDT"
+    "OGUSDT", "HOMEUSDT", "BABYUSDT", "RAREUSDT",
+    "HAEDALUSDT", "CFGUSDT", "AIGENSYNUSDT", "VANAUSDT"
 ]
 
 API_URL = "https://www.carryroom.com/api/v1/latest"
@@ -36,72 +29,55 @@ def send_alert(symbol, rate):
         "priority": 1
     }).encode()
 
-    request = urllib.request.Request(
+    req = urllib.request.Request(
         "https://api.pushover.net/1/messages.json",
         data=payload
     )
 
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with urllib.request.urlopen(req, timeout=20) as response:
         print("Pushover:", symbol, response.status)
-
-
-def fetch_data():
-    request = urllib.request.Request(
-        API_URL,
-        headers={"User-Agent": "Mozilla/5.0"}
-    )
-
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode())
 
 
 def main():
     try:
-        with open(STATE_FILE, "r") as file:
-            previous = json.load(file)
+        with open(STATE_FILE, "r") as f:
+            previous = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         previous = {}
 
-    data = fetch_data()
+    req = urllib.request.Request(
+        API_URL,
+        headers={"User-Agent": "Mozilla/5.0"}
+    )
+
+    with urllib.request.urlopen(req, timeout=30) as response:
+        data = json.loads(response.read().decode())
+
     rows = data.get("rows", [])
-
     if not rows:
-        raise RuntimeError("API khong tra ve du lieu")
+        raise RuntimeError("API khong co du lieu")
 
-    print("Total rows:", len(rows))
-
-    venues = sorted(set(
-        str(item.get("venue", "")) for item in rows
-    ))
-
-    print("Available venues:", venues)
-
-    # Lay du lieu Binance
     binance_rows = [
-        item for item in rows
-        if item.get("venue") == "binance_perp"
+        x for x in rows
+        if x.get("venue") == "binance_perp"
+        and x.get("instrument") == "perp"
+        and x.get("settlement") == "usdt"
     ]
 
     print("BINANCE TOTAL:", len(binance_rows))
 
-    # In mau du lieu de xac dinh ten coin
-    print(
-        "BINANCE SAMPLE:",
-        json.dumps(binance_rows[:10], ensure_ascii=False)
-    )
+    # In cac dong OG va BABY de kiem tra
+    for target in ["OG", "BABY"]:
+        matches = [
+            x for x in binance_rows
+            if target in str(x.get("symbol", "")).upper()
+            or target in str(x.get("canonical", "")).upper()
+        ]
+        print(
+            "CHECK", target,
+            json.dumps(matches, ensure_ascii=False)
+        )
 
-    btc_rows = [
-        item for item in binance_rows
-        if "BTC" in str(item.get("symbol", "")).upper()
-        or "BTC" in str(item.get("canonical", "")).upper()
-    ]
-
-    print(
-        "BTC DATA:",
-        json.dumps(btc_rows[:10], ensure_ascii=False)
-    )
-
-    # Tim cac cap can theo doi
     rates = {}
 
     for item in binance_rows:
@@ -109,40 +85,24 @@ def main():
         canonical = str(item.get("canonical", "")).upper()
         rate = item.get("funding_rate_8h")
 
-        matched_symbol = None
-
         for target in SYMBOLS:
             base = target.replace("USDT", "")
 
-            if symbol == target or symbol == base:
-                matched_symbol = target
+            if symbol == base or canonical == base:
+                if rate is not None:
+                    rates[target] = float(rate)
                 break
-
-            if canonical == base:
-                matched_symbol = target
-                break
-
-        if matched_symbol and rate is not None:
-            rates[matched_symbol] = float(rate)
 
     print("MATCHED SYMBOLS:", list(rates.keys()))
-    for target in ["OG", "BABY"]:
-    print(
-        "CHECK", target,
-        json.dumps([
-            x for x in binance_rows
-            if target in str(x.get("symbol", "")).upper()
-            or target in str(x.get("canonical", "")).upper()
-        ], ensure_ascii=False)
-    )
-
-    if not rates:
-        print("Chua tim thay cap coin. Can xem BINANCE SAMPLE.")
-        return
 
     current = previous.copy()
 
-    for symbol, rate in rates.items():
+    for symbol in SYMBOLS:
+        if symbol not in rates:
+            print("MISSING:", symbol)
+            continue
+
+        rate = rates[symbol]
         negative = rate < 0
 
         print(
@@ -153,13 +113,12 @@ def main():
 
         if negative and previous.get(symbol) is not True:
             send_alert(symbol, rate)
+            current[symbol] = negative
 
-        current[symbol] = negative
+    with open(STATE_FILE, "w") as f:
+        json.dump(current, f, indent=2)
 
-    with open(STATE_FILE, "w") as file:
-        json.dump(current, file, indent=2)
-
-    print("SUCCESS - Checked", len(rates), "symbols")
+    print("SUCCESS - Checked", len(rates), "of", len(SYMBOLS), "symbols")
 
 
 if __name__ == "__main__":
