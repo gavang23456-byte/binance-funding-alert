@@ -2,6 +2,7 @@ import os
 import json
 import urllib.request
 import urllib.parse
+import urllib.error
 from datetime import datetime, timezone
 
 SYMBOLS = [
@@ -15,11 +16,12 @@ SYMBOLS = [
     "LINKUSDT"
 ]
 
+API_URL = "https://www.carryroom.com/api/v1/latest?venues=binance_perp"
+
 USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
 
 STATE_FILE = "funding_state.json"
-API_URL = "https://api-dev.pipai.org/funding/rates"
 
 
 def send_alert(symbol, rate):
@@ -29,7 +31,7 @@ def send_alert(symbol, rate):
         "title": "BINANCE FUNDING ALERT",
         "message": (
             f"{symbol}\n"
-            f"Funding: {rate * 100:.5f}%\n"
+            f"Funding: {rate * 100:.5f}% / 8h\n"
             "Funding Rate dang AM!"
         ),
         "priority": 1
@@ -56,40 +58,63 @@ def main():
         headers={"User-Agent": "FundingMonitor/1.0"}
     )
 
-    with urllib.request.urlopen(req, timeout=30) as response:
-        rows = json.loads(response.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            data = json.loads(response.read().decode())
+    except urllib.error.HTTPError as e:
+        print("API HTTP error:", e.code)
+        print(e.read().decode(errors="replace")[:1000])
+        raise
 
-    if isinstance(rows, dict):
-        rows = [rows]
+    if data.get("unreadable_venue_tokens"):
+        raise RuntimeError(
+            "Carryroom khong nhan dien duoc Binance venue"
+        )
 
-    rates = {
-        item["symbol"]: float(item["fundingRate"])
-        for item in rows
-        if "symbol" in item and "lastFundingRate" in item
-    }
+    rows = data.get("rows", [])
 
-    current = {}
+    if not rows:
+        raise RuntimeError("API khong tra ve du lieu Funding Rate")
+
+    rates = {}
+
+    for item in rows:
+        symbol = item.get("symbol")
+        rate = item.get("funding_rate_8h")
+
+        if symbol and rate is not None:
+            rates[symbol] = float(rate)
+
+    current = previous.copy()
+    found = 0
 
     for symbol in SYMBOLS:
         if symbol not in rates:
             print("Missing:", symbol)
             continue
 
+        found += 1
         rate = rates[symbol]
         negative = rate < 0
-        current[symbol] = negative
 
         print(
             datetime.now(timezone.utc).isoformat(),
             symbol,
-            rate
+            f"{rate * 100:.5f}%"
         )
 
         if negative and previous.get(symbol) is not True:
             send_alert(symbol, rate)
 
+        current[symbol] = negative
+
+    if found == 0:
+        raise RuntimeError("Khong tim thay 8 cap coin trong du lieu")
+
     with open(STATE_FILE, "w") as f:
         json.dump(current, f, indent=2)
+
+    print("SUCCESS - Checked", found, "symbols")
 
 
 if __name__ == "__main__":
