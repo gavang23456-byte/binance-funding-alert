@@ -1,0 +1,20 @@
+name: Test Pushover
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send test notification
+        env:
+          USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+        run: |
+          curl -sS --fail \
+            -F "token=$APP_TOKEN" \
+            -F "user=$USER_KEY" \
+            -F "title=TEST FUNDING ALERT" \
+            -F "message=Your iPhone notification is working!" \
+            https://api.pushover.net/1/messages.json
