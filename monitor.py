@@ -126,6 +126,15 @@ def main():
             rates[matched_symbol] = float(rate)
 
     print("MATCHED SYMBOLS:", list(rates.keys()))
+    for target in ["OG", "BABY"]:
+    print(
+        "CHECK", target,
+        json.dumps([
+            x for x in binance_rows
+            if target in str(x.get("symbol", "")).upper()
+            or target in str(x.get("canonical", "")).upper()
+        ], ensure_ascii=False)
+    )
 
     if not rates:
         print("Chua tim thay cap coin. Can xem BINANCE SAMPLE.")
