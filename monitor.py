@@ -116,5 +116,5 @@ def main():
     print("SUCCESS - Checked", found, "symbols")
 
 
-if name == "main":
+if __name__ == "__main__":
     main()
