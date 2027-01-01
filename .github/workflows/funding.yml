@@ -1,8 +1,9 @@
+
 name: Binance Funding Alert
 
 on:
   schedule:
-    - cron: "2/5 * * * *"
+    - cron: "*/11 * * * *"
   workflow_dispatch:
 
 permissions:
