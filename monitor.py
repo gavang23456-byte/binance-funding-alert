@@ -1,8 +1,17 @@
+
 import os
 import json
 import urllib.request
 import urllib.parse
 from datetime import datetime, timezone
+
+# =====================================
+# TEST MODE
+# True  = Send a test notification
+# False = Monitor real funding changes
+# =====================================
+
+TEST_ALERT = True
 
 SYMBOLS = [
     "0GUSDT",
@@ -36,16 +45,27 @@ def api_get(endpoint, params=None):
         return json.loads(response.read().decode())
 
 
-def send_alert(symbol, rate):
+def send_alert(symbol, rate, test=False):
+    message = (
+        symbol + "\n"
+        + "Funding: " + str(round(rate * 100, 6)) + "%\n"
+        + "FUNDING RATE NEGATIVE!"
+    )
+
+    if test:
+        message = (
+            symbol + "\n"
+            + "Funding trước: +0.005000%\n"
+            + "Funding giả lập hiện tại: -0.001000%\n"
+            + "FUNDING RATE NEGATIVE!\n"
+            + "THIS IS A TEST ALERT"
+        )
+
     payload = urllib.parse.urlencode({
         "token": os.environ["PUSHOVER_APP_TOKEN"],
         "user": os.environ["PUSHOVER_USER_KEY"],
         "title": "BINANCE FUNDING ALERT",
-        "message": (
-            symbol + "\n"
-            + "Funding: " + str(round(rate * 100, 6)) + "%\n"
-            + "FUNDING RATE NEGATIVE!"
-        ),
+        "message": message,
         "priority": 1
     }).encode()
 
@@ -55,10 +75,36 @@ def send_alert(symbol, rate):
     )
 
     with urllib.request.urlopen(request, timeout=20) as response:
+        result = json.loads(response.read().decode())
+
+        if result.get("status") != 1:
+            raise RuntimeError("Pushover failed: " + str(result))
+
         print("PUSHOVER SENT:", symbol, response.status)
 
 
 def main():
+
+    # =====================================
+    # TEST ALERT - DOES NOT TOUCH REAL STATE
+    # =====================================
+
+    if TEST_ALERT:
+        print("TEST MODE ENABLED")
+
+        send_alert(
+            "0GUSDT [TEST]",
+            -0.00001,
+            test=True
+        )
+
+        print("TEST ALERT SENT SUCCESSFULLY")
+        return
+
+    # =====================================
+    # REAL FUNDING MONITOR
+    # =====================================
+
     try:
         with open(STATE_FILE, "r") as file:
             previous = json.load(file)
@@ -114,6 +160,7 @@ def main():
     current = previous.copy()
 
     for symbol in SYMBOLS:
+
         if symbol not in market_symbols:
             print("UNSUPPORTED:", symbol)
             continue
