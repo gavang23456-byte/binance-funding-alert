@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 # False = Monitor real funding
 # =====================================
 
-TEST_ALERT = True
+TEST_ALERT = False
 
 SYMBOLS = [
     "0GUSDT",
