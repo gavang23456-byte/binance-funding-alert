@@ -1,5 +1,3 @@
-
-Bạn đã gửi
 import os
 import json
 import urllib.request
