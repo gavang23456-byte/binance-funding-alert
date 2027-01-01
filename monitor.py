@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 
 # =====================================
 # TEST MODE
-# True  = Send fake test notification
+# True  = Send test notifications
 # False = Monitor real funding
 # =====================================
 
-TEST_ALERT = False
+TEST_ALERT = True
 
 SYMBOLS = [
     "0GUSDT",
@@ -36,29 +36,27 @@ def api_get(endpoint, params=None):
 
     request = urllib.request.Request(
         url,
-        headers={
-            "api_key": os.environ["COINALYZE_API_KEY"]
-        }
+        headers={"api_key": os.environ["COINALYZE_API_KEY"]}
     )
 
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read().decode())
 
 
-def send_alert(symbol, rate, test=False):
+def send_alert(symbol, rate, direction, test=False):
     if test:
         message = (
             symbol + "\n"
             + "Funding trước: +0.005000%\n"
             + "Funding giả lập hiện tại: -0.001000%\n"
-            + "FUNDING RATE NEGATIVE!\n"
+            + "FUNDING TURNED NEGATIVE!\n"
             + "THIS IS A TEST ALERT"
         )
     else:
         message = (
             symbol + "\n"
             + "Funding: " + str(round(rate * 100, 6)) + "%\n"
-            + "FUNDING RATE NEGATIVE!"
+            + direction
         )
 
     payload = urllib.parse.urlencode({
@@ -80,14 +78,13 @@ def send_alert(symbol, rate, test=False):
         if result.get("status") != 1:
             raise RuntimeError("Pushover failed: " + str(result))
 
-        print("PUSHOVER SENT:", symbol, response.status)
+        print("PUSHOVER SENT:", symbol, direction)
 
 
 def main():
 
     # =====================================
-    # TEST ALERT
-    # Does not read or modify funding state
+    # TEST MODE - no state file changes
     # =====================================
 
     if TEST_ALERT:
@@ -96,14 +93,22 @@ def main():
         send_alert(
             "0GUSDT [TEST]",
             -0.00001,
+            "FUNDING TURNED NEGATIVE!",
             test=True
         )
 
-        print("TEST ALERT SENT SUCCESSFULLY")
+        send_alert(
+            "0GUSDT [TEST]",
+            0.00001,
+            "FUNDING TURNED POSITIVE!",
+            test=False
+        )
+
+        print("BOTH TEST ALERTS SENT")
         return
 
     # =====================================
-    # REAL FUNDING MONITOR
+    # LOAD PREVIOUS STATE
     # =====================================
 
     try:
@@ -111,6 +116,10 @@ def main():
             previous = json.load(file)
     except (FileNotFoundError, json.JSONDecodeError):
         previous = {}
+
+    # =====================================
+    # GET BINANCE MARKETS
+    # =====================================
 
     markets = api_get("/future-markets")
     market_symbols = {}
@@ -140,6 +149,10 @@ def main():
     if not market_symbols:
         raise RuntimeError("No Binance markets found")
 
+    # =====================================
+    # GET FUNDING RATES
+    # =====================================
+
     data = api_get(
         "/funding-rate",
         {"symbols": ",".join(market_symbols.values())}
@@ -158,7 +171,14 @@ def main():
         if api_symbol in reverse_map:
             rates[reverse_map[api_symbol]] = float(item["value"])
 
+    if not rates:
+        raise RuntimeError("No funding rates returned")
+
     current = previous.copy()
+
+    # =====================================
+    # CHECK BOTH DIRECTIONS
+    # =====================================
 
     for symbol in SYMBOLS:
 
@@ -180,13 +200,35 @@ def main():
             rate
         )
 
-        if negative and previous.get(symbol) is not True:
-            send_alert(symbol, rate)
+        # First observation: initialize state, don't alert
+        if symbol not in previous:
+            current[symbol] = negative
+            print("INITIALIZED:", symbol)
+            continue
+
+        was_negative = previous[symbol]
+
+        # Positive -> Negative
+        if not was_negative and negative:
+            send_alert(
+                symbol,
+                rate,
+                "FUNDING TURNED NEGATIVE!"
+            )
+
+        # Negative -> Positive
+        elif was_negative and not negative:
+            send_alert(
+                symbol,
+                rate,
+                "FUNDING TURNED POSITIVE!"
+            )
 
         current[symbol] = negative
 
-    if not rates:
-        raise RuntimeError("No funding rates returned")
+    # =====================================
+    # SAVE STATE
+    # =====================================
 
     with open(STATE_FILE, "w") as file:
         json.dump(current, file, indent=2)
