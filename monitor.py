@@ -153,5 +153,5 @@ def main():
     print("SUCCESS - Checked", len(rates), "symbols")
 
 
-if name == "main":
+if __name__ == "__main__":
     main()
