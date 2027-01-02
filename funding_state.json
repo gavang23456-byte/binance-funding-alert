@@ -8,7 +8,7 @@
   "SOLUSDT": true,
   "XRPUSDT": true,
   "AIGENSYNUSDT": false,
-  "CFGUSDT": false,
+  "CFGUSDT": true,
   "HAEDALUSDT": false,
   "HOMEUSDT": false,
   "RAREUSDT": false,
