@@ -60,9 +60,9 @@
         "deep_alerted": false
     },
     "RAREUSDT": {
-        "negative": true,
-        "first_alerted": true,
-        "deep_alerted": true
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
     },
     "VANAUSDT": {
         "negative": true,
