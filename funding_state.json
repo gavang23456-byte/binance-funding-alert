@@ -70,9 +70,9 @@
         "deep_alerted": false
     },
     "0GUSDT": {
-        "negative": true,
-        "first_alerted": true,
-        "deep_alerted": true
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
     },
     "BABYUSDT": {
         "negative": false,
