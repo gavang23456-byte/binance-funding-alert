@@ -21,13 +21,15 @@ SYMBOLS = [
     "HAEDALUSDT",
     "CFGUSDT",
     "AIGENSYNUSDT",
-    "VANAUSDT"
+    "VANAUSDT",
+    "DYMUSDT"
 ]
 
 STATE_FILE = "funding_state.json"
 RUN_SECONDS = 600
 
 # Funding -0.01%
+# Binance rate decimal: -0.0001 = -0.01%
 DEEP_NEGATIVE_THRESHOLD = -0.0001
 
 PUSHOVER_APP_TOKEN = os.getenv("PUSHOVER_APP_TOKEN")
@@ -80,7 +82,7 @@ def load_state():
 
         for symbol, value in old_state.items():
 
-            # Migrate old format: {"RAREUSDT": true}
+            # Support old state format
             if isinstance(value, bool):
                 previous[symbol] = {
                     "negative": value,
@@ -176,7 +178,7 @@ def check_funding(symbol, rate):
 
     with state_lock:
 
-        # Create initial state for a new symbol
+        # Initialize new coin
         if symbol not in previous:
 
             previous[symbol] = {
@@ -188,7 +190,7 @@ def check_funding(symbol, rate):
         state = previous[symbol]
 
         # ---------------------------------
-        # FUNDING BECOMES NEGATIVE
+        # POSITIVE -> NEGATIVE
         # ---------------------------------
 
         if negative and not state["negative"]:
@@ -214,7 +216,7 @@ def check_funding(symbol, rate):
             return
 
         # ---------------------------------
-        # FUNDING DEEPENS TO -0.01%
+        # NEGATIVE -> DEEP NEGATIVE
         # ---------------------------------
 
         if negative and state["negative"]:
@@ -243,7 +245,7 @@ def check_funding(symbol, rate):
             return
 
         # ---------------------------------
-        # FUNDING RETURNS POSITIVE
+        # NEGATIVE -> POSITIVE
         # ---------------------------------
 
         if not negative and state["negative"]:
