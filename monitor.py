@@ -4,12 +4,14 @@ import json
 import time
 import threading
 from datetime import datetime
-from websocket import WebSocketApp
-import requests
 
-# ==============================
+import requests
+from websocket import WebSocketApp
+
+
+# =====================================
 # CONFIG
-# ==============================
+# =====================================
 
 SYMBOLS = [
     "0GUSDT",
@@ -25,6 +27,9 @@ SYMBOLS = [
 STATE_FILE = "funding_state.json"
 RUN_SECONDS = 600
 
+# Funding -0.01%
+DEEP_NEGATIVE_THRESHOLD = -0.0001
+
 PUSHOVER_APP_TOKEN = os.getenv("PUSHOVER_APP_TOKEN")
 PUSHOVER_USER_KEY = os.getenv("PUSHOVER_USER_KEY")
 
@@ -36,31 +41,27 @@ WS_URL = (
     )
 )
 
-# ==============================
-# GLOBAL STATE
-# ==============================
+
+# =====================================
+# GLOBAL
+# =====================================
 
 state_lock = threading.Lock()
-
 previous = {}
-seen_symbols = set()
-startup_alerted = set()
-
-start_time = time.time()
 
 
-# ==============================
+# =====================================
 # LOG
-# ==============================
+# =====================================
 
 def log(*args):
     timestamp = datetime.now().strftime("%H:%M:%S")
     print(timestamp, *args, flush=True)
 
 
-# ==============================
+# =====================================
 # LOAD STATE
-# ==============================
+# =====================================
 
 def load_state():
 
@@ -68,22 +69,46 @@ def load_state():
 
     if not os.path.exists(STATE_FILE):
         previous = {}
+        log("NO PREVIOUS STATE")
         return
 
     try:
         with open(STATE_FILE, "r") as f:
-            previous = json.load(f)
+            old_state = json.load(f)
 
-        log("STATE LOADED:", previous)
+        previous = {}
+
+        for symbol, value in old_state.items():
+
+            # Migrate old format: {"RAREUSDT": true}
+            if isinstance(value, bool):
+                previous[symbol] = {
+                    "negative": value,
+                    "first_alerted": value,
+                    "deep_alerted": False
+                }
+
+            elif isinstance(value, dict):
+                previous[symbol] = {
+                    "negative": bool(value.get("negative", False)),
+                    "first_alerted": bool(
+                        value.get("first_alerted", False)
+                    ),
+                    "deep_alerted": bool(
+                        value.get("deep_alerted", False)
+                    )
+                }
+
+        log("STATE LOADED")
 
     except Exception as e:
         log("STATE LOAD ERROR:", e)
         previous = {}
 
 
-# ==============================
+# =====================================
 # SAVE STATE
-# ==============================
+# =====================================
 
 def save_state():
 
@@ -99,23 +124,19 @@ def save_state():
         log("STATE SAVE ERROR:", e)
 
 
-# ==============================
-# PUSHOVER ALERT
-# ==============================
+# =====================================
+# PUSHOVER
+# =====================================
 
 def send_alert(symbol, rate, message):
 
     if not PUSHOVER_APP_TOKEN or not PUSHOVER_USER_KEY:
-        log("PUSHOVER ERROR: Missing environment variables")
+        log("PUSHOVER ERROR: Missing credentials")
         return False
 
-    funding_percent = rate * 100
-
-    title = "BINANCE FUNDING ALERT"
-
     body = (
-        f"{symbol}\n"
-        f"Funding Rate: {funding_percent:.6f}%\n"
+        f"Coin: {symbol}\n"
+        f"Funding: {rate * 100:.6f}%\n"
         f"{message}\n"
         f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
     )
@@ -126,7 +147,7 @@ def send_alert(symbol, rate, message):
             data={
                 "token": PUSHOVER_APP_TOKEN,
                 "user": PUSHOVER_USER_KEY,
-                "title": title,
+                "title": "BINANCE FUNDING ALERT",
                 "message": body,
                 "priority": 1
             },
@@ -145,9 +166,9 @@ def send_alert(symbol, rate, message):
         return False
 
 
-# ==============================
+# =====================================
 # CHECK FUNDING
-# ==============================
+# =====================================
 
 def check_funding(symbol, rate):
 
@@ -155,72 +176,107 @@ def check_funding(symbol, rate):
 
     with state_lock:
 
-        first_observation = symbol not in seen_symbols
-
-        if first_observation:
-            seen_symbols.add(symbol)
-
-            # Alert immediately if funding is currently negative.
-            if negative:
-                if symbol not in startup_alerted:
-                    success = send_alert(
-                        symbol,
-                        rate,
-                        "CURRENTLY FUNDING NEGATIVE!"
-                    )
-
-                    if success:
-                        startup_alerted.add(symbol)
-
-        # First time this symbol is ever recorded.
+        # Create initial state for a new symbol
         if symbol not in previous:
 
-            previous[symbol] = negative
-            save_state()
+            previous[symbol] = {
+                "negative": False,
+                "first_alerted": False,
+                "deep_alerted": False
+            }
+
+        state = previous[symbol]
+
+        # ---------------------------------
+        # FUNDING BECOMES NEGATIVE
+        # ---------------------------------
+
+        if negative and not state["negative"]:
 
             log(
-                "INITIALIZED:",
+                "FUNDING TURNED NEGATIVE:",
                 symbol,
-                "NEGATIVE" if negative else "POSITIVE",
                 f"{rate * 100:.6f}%"
             )
 
+            success = send_alert(
+                symbol,
+                rate,
+                "FIRST ALERT: FUNDING TURNED NEGATIVE!"
+            )
+
+            if success:
+                state["negative"] = True
+                state["first_alerted"] = True
+                state["deep_alerted"] = False
+                save_state()
+
             return
 
-        was_negative = previous[symbol]
+        # ---------------------------------
+        # FUNDING DEEPENS TO -0.01%
+        # ---------------------------------
 
-        # No funding direction change.
-        if was_negative == negative:
+        if negative and state["negative"]:
+
+            if (
+                rate <= DEEP_NEGATIVE_THRESHOLD
+                and not state["deep_alerted"]
+            ):
+
+                log(
+                    "DEEP NEGATIVE FUNDING:",
+                    symbol,
+                    f"{rate * 100:.6f}%"
+                )
+
+                success = send_alert(
+                    symbol,
+                    rate,
+                    "SECOND ALERT: FUNDING REACHED -0.01% OR LOWER!"
+                )
+
+                if success:
+                    state["deep_alerted"] = True
+                    save_state()
+
             return
 
-        # Funding direction changed.
-        if negative:
-            direction = "FUNDING TURNED NEGATIVE!"
-        else:
-            direction = "FUNDING TURNED POSITIVE!"
+        # ---------------------------------
+        # FUNDING RETURNS POSITIVE
+        # ---------------------------------
 
-        log(
-            "FUNDING CHANGED:",
-            symbol,
-            f"{rate * 100:.6f}%"
-        )
+        if not negative and state["negative"]:
 
-        success = send_alert(symbol, rate, direction)
+            log(
+                "FUNDING TURNED POSITIVE:",
+                symbol,
+                f"{rate * 100:.6f}%"
+            )
 
-        if success:
-            previous[symbol] = negative
-            save_state()
+            success = send_alert(
+                symbol,
+                rate,
+                "FUNDING IS POSITIVE AGAIN!"
+            )
+
+            if success:
+                state["negative"] = False
+                state["first_alerted"] = False
+                state["deep_alerted"] = False
+                save_state()
+
+            return
 
 
-# ==============================
-# WEBSOCKET MESSAGE
-# ==============================
+# =====================================
+# WEBSOCKET
+# =====================================
 
 def on_message(ws, message):
 
     try:
         packet = json.loads(message)
-
         data = packet.get("data", packet)
 
         symbol = data.get("s")
@@ -232,28 +288,16 @@ def on_message(ws, message):
         rate = float(rate)
 
         log(
-            "DATA RECEIVED:",
+            "DATA:",
             symbol,
             f"{rate * 100:.6f}%"
         )
 
         check_funding(symbol, rate)
 
-        if len(seen_symbols) == len(SYMBOLS):
-            log(
-                "COINS RECEIVED:",
-                len(seen_symbols),
-                "/",
-                len(SYMBOLS)
-            )
-
     except Exception as e:
         log("MESSAGE ERROR:", e)
 
-
-# ==============================
-# WEBSOCKET EVENTS
-# ==============================
 
 def on_open(ws):
 
@@ -269,16 +313,12 @@ def on_error(ws, error):
 
 def on_close(ws, close_status_code, close_msg):
 
-    log(
-        "WEBSOCKET CLOSED:",
-        close_status_code,
-        close_msg
-    )
+    log("WEBSOCKET CLOSED:", close_status_code, close_msg)
 
 
-# ==============================
+# =====================================
 # MAIN
-# ==============================
+# =====================================
 
 def main():
 
@@ -288,6 +328,7 @@ def main():
     log("BINANCE FUNDING ALERT")
     log("COINS:", len(SYMBOLS))
     log("DURATION:", RUN_SECONDS, "SECONDS")
+    log("DEEP NEGATIVE ALERT: -0.01%")
     log("====================================")
 
     log("CONNECTING TO BINANCE...")
