@@ -25,11 +25,17 @@ SYMBOLS = [
 
 STATE_FILE = "funding_state.json"
 
+# Run for 10 minutes
 RUN_SECONDS = 600
 
+# Reconnect delay
+RECONNECT_DELAY = 5
+
+# Pushover
 APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
 USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 
+# Binance Futures WebSocket
 WS_URL = (
     "wss://fstream.binance.com/market/stream?streams="
     + "/".join(
@@ -43,11 +49,26 @@ WS_URL = (
 # ==========================================
 
 previous = {}
+
 state_lock = threading.RLock()
 stop_event = threading.Event()
 
 ws = None
-start_time = time.monotonic()
+start_time = None
+seen_symbols = set()
+last_status_time = 0
+
+
+# ==========================================
+# LOG
+# ==========================================
+
+def log(*args):
+    print(
+        datetime.now().strftime("%H:%M:%S"),
+        *args,
+        flush=True
+    )
 
 
 # ==========================================
@@ -63,8 +84,11 @@ def load_state():
         if isinstance(data, dict):
             return data
 
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
+    except FileNotFoundError:
+        log("STATE FILE NOT FOUND - INITIALIZING")
+
+    except Exception as e:
+        log("STATE LOAD ERROR:", str(e))
 
     return {}
 
@@ -83,7 +107,7 @@ def save_state():
 
 
 # ==========================================
-# PUSHOVER NOTIFICATION
+# PUSHOVER
 # ==========================================
 
 def send_alert(symbol, rate, direction):
@@ -114,9 +138,11 @@ def send_alert(symbol, rate, direction):
         result = json.loads(response.read().decode())
 
         if result.get("status") != 1:
-            raise RuntimeError("Pushover failed: " + str(result))
+            raise RuntimeError(
+                "Pushover failed: " + str(result)
+            )
 
-    print("PUSHOVER SENT:", symbol, direction)
+    log("PUSHOVER SENT:", symbol, direction)
 
 
 # ==========================================
@@ -129,46 +155,44 @@ def check_funding(symbol, rate):
 
     with state_lock:
 
-        # First observation: initialize without alert
+        # First observation
         if symbol not in previous:
 
             previous[symbol] = negative
             save_state()
 
-            print(
+            log(
                 "INITIALIZED:",
                 symbol,
-                "NEGATIVE" if negative else "POSITIVE"
+                "NEGATIVE" if negative else "POSITIVE",
+                format(rate * 100, ".6f") + "%"
             )
 
             return
 
         was_negative = previous[symbol]
 
-        # No change: do nothing
+        # No change
         if was_negative == negative:
             return
 
-        # Positive -> Negative
+        # Detect direction
         if negative:
-
             direction = "FUNDING TURNED NEGATIVE!"
-
-        # Negative -> Positive
         else:
-
             direction = "FUNDING TURNED POSITIVE!"
 
-        print(
+        log(
             "FUNDING CHANGED:",
             symbol,
             format(rate * 100, ".6f"),
             "%"
         )
 
-        # Only update state after successful notification
+        # Send notification first
         send_alert(symbol, rate, direction)
 
+        # Update only after successful notification
         previous[symbol] = negative
 
         save_state()
@@ -180,9 +204,12 @@ def check_funding(symbol, rate):
 
 def on_message(socket, message):
 
+    global last_status_time
+
     try:
 
         packet = json.loads(message)
+
         data = packet.get("data", {})
 
         symbol = data.get("s")
@@ -198,11 +225,44 @@ def on_message(socket, message):
 
         rate = float(funding)
 
+        # Log first successful data per coin
+        if symbol not in seen_symbols:
+
+            seen_symbols.add(symbol)
+
+            log(
+                "DATA RECEIVED:",
+                symbol,
+                format(rate * 100, ".6f") + "%"
+            )
+
+            log(
+                "COINS RECEIVED:",
+                len(seen_symbols),
+                "/",
+                len(SYMBOLS)
+            )
+
         check_funding(symbol, rate)
+
+        # Status every 30 seconds
+        now = time.monotonic()
+
+        if now - last_status_time >= 30:
+
+            last_status_time = now
+
+            log(
+                "MONITOR ACTIVE:",
+                len(seen_symbols),
+                "/",
+                len(SYMBOLS),
+                "COINS"
+            )
 
     except Exception as e:
 
-        print("MESSAGE ERROR:", str(e))
+        log("MESSAGE ERROR:", str(e))
 
 
 # ==========================================
@@ -211,19 +271,19 @@ def on_message(socket, message):
 
 def on_open(socket):
 
-    print("CONNECTED TO BINANCE")
-    print("REALTIME FUNDING MONITOR ACTIVE")
-    print("MONITORING:", len(SYMBOLS), "COINS")
+    log("CONNECTED TO BINANCE")
+    log("REALTIME FUNDING MONITOR ACTIVE")
+    log("MONITORING:", len(SYMBOLS), "COINS")
 
 
 def on_error(socket, error):
 
-    print("WEBSOCKET ERROR:", str(error))
+    log("WEBSOCKET ERROR:", str(error))
 
 
 def on_close(socket, code, message):
 
-    print("WEBSOCKET CLOSED:", code, message)
+    log("WEBSOCKET CLOSED:", code, message)
 
 
 # ==========================================
@@ -232,12 +292,17 @@ def on_close(socket, code, message):
 
 def stop_monitor():
 
-    print("MONITORING TIME FINISHED")
+    log("MONITORING TIME FINISHED")
 
     stop_event.set()
 
-    if ws:
-        ws.close()
+    current_ws = ws
+
+    if current_ws:
+        try:
+            current_ws.close()
+        except Exception as e:
+            log("CLOSE ERROR:", str(e))
 
 
 # ==========================================
@@ -246,19 +311,23 @@ def stop_monitor():
 
 def main():
 
-    global previous, ws
+    global previous
+    global ws
+    global start_time
+
+    start_time = time.monotonic()
 
     previous = load_state()
 
-    print("====================================")
-    print("BINANCE FUNDING ALERT")
-    print("COINS:", len(SYMBOLS))
-    print("DURATION:", RUN_SECONDS, "SECONDS")
-    print("====================================")
+    log("====================================")
+    log("BINANCE FUNDING ALERT")
+    log("COINS:", len(SYMBOLS))
+    log("DURATION:", RUN_SECONDS, "SECONDS")
+    log("====================================")
 
-    # Create state file if it does not exist
     save_state()
 
+    # Automatic stop after 10 minutes
     timer = threading.Timer(
         RUN_SECONDS,
         stop_monitor
@@ -271,12 +340,13 @@ def main():
 
         while not stop_event.is_set():
 
-            remaining = RUN_SECONDS - (
-                time.monotonic() - start_time
-            )
+            elapsed = time.monotonic() - start_time
+            remaining = RUN_SECONDS - elapsed
 
             if remaining <= 0:
                 break
+
+            log("CONNECTING TO BINANCE...")
 
             ws = websocket.WebSocketApp(
                 WS_URL,
@@ -286,16 +356,26 @@ def main():
                 on_close=on_close
             )
 
-            ws.run_forever(
-                ping_interval=20,
-                ping_timeout=10
-            )
+            try:
+
+                ws.run_forever(
+                    ping_interval=20,
+                    ping_timeout=10
+                )
+
+            except Exception as e:
+
+                log("RUN FOREVER ERROR:", str(e))
 
             if not stop_event.is_set():
 
-                print("RECONNECTING IN 5 SECONDS...")
+                log(
+                    "RECONNECTING IN",
+                    RECONNECT_DELAY,
+                    "SECONDS..."
+                )
 
-                stop_event.wait(5)
+                stop_event.wait(RECONNECT_DELAY)
 
     finally:
 
@@ -303,13 +383,29 @@ def main():
         timer.cancel()
 
         if ws:
-            ws.close()
+
+            try:
+                ws.close()
+            except Exception:
+                pass
 
         save_state()
 
-        print("FUNDING STATE SAVED")
-        print("MONITOR FINISHED")
+        log("COINS RECEIVED TOTAL:", len(seen_symbols), "/", len(SYMBOLS))
+        log("FUNDING STATE SAVED")
+        log("MONITOR FINISHED")
 
+
+# ==========================================
+# START
+# ==========================================
 
 if __name__ == "__main__":
-    main()
+
+    try:
+        main()
+
+    except Exception as e:
+
+        log("FATAL ERROR:", str(e))
+        raise
