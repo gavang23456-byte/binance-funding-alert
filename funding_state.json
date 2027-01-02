@@ -1,18 +1,82 @@
 {
-  "ADAUSDT": false,
-  "BNBUSDT": false,
-  "BTCUSDT": true,
-  "DOGEUSDT": false,
-  "ETHUSDT": false,
-  "LINKUSDT": false,
-  "SOLUSDT": true,
-  "XRPUSDT": true,
-  "AIGENSYNUSDT": false,
-  "CFGUSDT": false,
-  "HAEDALUSDT": false,
-  "HOMEUSDT": false,
-  "RAREUSDT": true,
-  "VANAUSDT": false,
-  "0GUSDT": true,
-  "BABYUSDT": false
+    "ADAUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "BNBUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "BTCUSDT": {
+        "negative": true,
+        "first_alerted": true,
+        "deep_alerted": false
+    },
+    "DOGEUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "ETHUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "LINKUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "SOLUSDT": {
+        "negative": true,
+        "first_alerted": true,
+        "deep_alerted": false
+    },
+    "XRPUSDT": {
+        "negative": true,
+        "first_alerted": true,
+        "deep_alerted": false
+    },
+    "AIGENSYNUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "CFGUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "HAEDALUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "HOMEUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "RAREUSDT": {
+        "negative": true,
+        "first_alerted": true,
+        "deep_alerted": false
+    },
+    "VANAUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    },
+    "0GUSDT": {
+        "negative": true,
+        "first_alerted": true,
+        "deep_alerted": false
+    },
+    "BABYUSDT": {
+        "negative": false,
+        "first_alerted": false,
+        "deep_alerted": false
+    }
 }
