@@ -8,11 +8,11 @@
   "SOLUSDT": true,
   "XRPUSDT": true,
   "AIGENSYNUSDT": false,
-  "CFGUSDT": true,
+  "CFGUSDT": false,
   "HAEDALUSDT": false,
   "HOMEUSDT": false,
-  "RAREUSDT": false,
+  "RAREUSDT": true,
   "VANAUSDT": false,
-  "0GUSDT": false,
+  "0GUSDT": true,
   "BABYUSDT": false
 }
