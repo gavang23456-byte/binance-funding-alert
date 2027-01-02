@@ -40,8 +40,8 @@
         "deep_alerted": false
     },
     "AIGENSYNUSDT": {
-        "negative": true,
-        "first_alerted": true,
+        "negative": false,
+        "first_alerted": false,
         "deep_alerted": false
     },
     "CFGUSDT": {
