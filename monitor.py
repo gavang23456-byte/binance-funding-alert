@@ -1,14 +1,16 @@
 
+import os
 import json
+import time
 import urllib.request
 import urllib.parse
 import threading
-from datetime import datetime
 import websocket
+from datetime import datetime
 
-# =====================================
-# CONFIG
-# =====================================
+# ==========================================
+# CONFIGURATION
+# ==========================================
 
 SYMBOLS = [
     "0GUSDT",
@@ -21,70 +23,83 @@ SYMBOLS = [
     "VANAUSDT"
 ]
 
-APP_TOKEN = __import__("os").environ["PUSHOVER_APP_TOKEN"]
-USER_KEY = __import__("os").environ["PUSHOVER_USER_KEY"]
-
 STATE_FILE = "funding_state.json"
+
+RUN_SECONDS = 600
+
+APP_TOKEN = os.environ["PUSHOVER_APP_TOKEN"]
+USER_KEY = os.environ["PUSHOVER_USER_KEY"]
 
 WS_URL = (
     "wss://fstream.binance.com/market/stream?streams="
     + "/".join(
-        s.lower() + "@markPrice@1s"
-        for s in SYMBOLS
+        symbol.lower() + "@markPrice@1s"
+        for symbol in SYMBOLS
     )
 )
 
-rates = {}
-finished = False
-lock = threading.Lock()
+# ==========================================
+# GLOBAL STATE
+# ==========================================
+
+previous = {}
+state_lock = threading.RLock()
+stop_event = threading.Event()
+
 ws = None
+start_time = time.monotonic()
 
 
-# =====================================
-# SEND PUSHOVER
-# =====================================
+# ==========================================
+# LOAD AND SAVE STATE
+# ==========================================
 
-def send_report():
+def load_state():
 
-    global finished
+    try:
+        with open(STATE_FILE, "r") as f:
+            data = json.load(f)
 
-    with lock:
+        if isinstance(data, dict):
+            return data
 
-        if finished:
-            return
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
 
-        finished = True
-        snapshot = rates.copy()
+    return {}
 
-    lines = [
-        "BINANCE CURRENT FUNDING RATE",
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "",
-        "Estimated funding rate:",
-        ""
-    ]
 
-    for symbol in SYMBOLS:
+def save_state():
 
-        if symbol in snapshot:
+    with state_lock:
+        snapshot = previous.copy()
 
-            rate = snapshot[symbol]
+    temp_file = STATE_FILE + ".tmp"
 
-            lines.append(
-                symbol + ": "
-                + format(rate * 100, ".6f") + "%"
-            )
+    with open(temp_file, "w") as f:
+        json.dump(snapshot, f, indent=2)
 
-        else:
+    os.replace(temp_file, STATE_FILE)
 
-            lines.append(symbol + ": NO DATA")
 
-    message = "\n".join(lines)
+# ==========================================
+# PUSHOVER NOTIFICATION
+# ==========================================
+
+def send_alert(symbol, rate, direction):
+
+    message = (
+        symbol + "\n"
+        + "Funding: "
+        + format(rate * 100, ".6f") + "%\n"
+        + direction + "\n"
+        + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    )
 
     payload = urllib.parse.urlencode({
         "token": APP_TOKEN,
         "user": USER_KEY,
-        "title": "FUNDING RATE TEST - BINANCE",
+        "title": "BINANCE FUNDING ALERT",
         "message": message,
         "priority": 1
     }).encode()
@@ -94,94 +109,116 @@ def send_report():
         data=payload
     )
 
-    try:
+    with urllib.request.urlopen(request, timeout=20) as response:
 
-        with urllib.request.urlopen(
-            request, timeout=20
-        ) as response:
+        result = json.loads(response.read().decode())
 
-            result = json.loads(
-                response.read().decode()
+        if result.get("status") != 1:
+            raise RuntimeError("Pushover failed: " + str(result))
+
+    print("PUSHOVER SENT:", symbol, direction)
+
+
+# ==========================================
+# FUNDING CHANGE DETECTION
+# ==========================================
+
+def check_funding(symbol, rate):
+
+    negative = rate < 0
+
+    with state_lock:
+
+        # First observation: initialize without alert
+        if symbol not in previous:
+
+            previous[symbol] = negative
+            save_state()
+
+            print(
+                "INITIALIZED:",
+                symbol,
+                "NEGATIVE" if negative else "POSITIVE"
             )
 
-            if result.get("status") == 1:
-                print("PUSHOVER SENT SUCCESSFULLY")
-            else:
-                print("PUSHOVER FAILED:", result)
+            return
 
-    except Exception as e:
+        was_negative = previous[symbol]
 
-        print("PUSHOVER ERROR:", e)
+        # No change: do nothing
+        if was_negative == negative:
+            return
 
-    print("\n".join(lines))
+        # Positive -> Negative
+        if negative:
 
-    if ws:
-        ws.close()
+            direction = "FUNDING TURNED NEGATIVE!"
+
+        # Negative -> Positive
+        else:
+
+            direction = "FUNDING TURNED POSITIVE!"
+
+        print(
+            "FUNDING CHANGED:",
+            symbol,
+            format(rate * 100, ".6f"),
+            "%"
+        )
+
+        # Only update state after successful notification
+        send_alert(symbol, rate, direction)
+
+        previous[symbol] = negative
+
+        save_state()
 
 
-# =====================================
+# ==========================================
 # WEBSOCKET MESSAGE
-# =====================================
+# ==========================================
 
 def on_message(socket, message):
 
     try:
 
         packet = json.loads(message)
-
         data = packet.get("data", {})
 
         symbol = data.get("s")
         funding = data.get("r")
 
         if not symbol or funding is None:
-            print("UNEXPECTED DATA:", message[:500])
             return
 
         symbol = symbol.upper()
-        rate = float(funding)
 
         if symbol not in SYMBOLS:
             return
 
-        with lock:
-            rates[symbol] = rate
-            count = len(rates)
+        rate = float(funding)
 
-        print(
-            symbol,
-            "FUNDING:",
-            format(rate * 100, ".6f"),
-            "%"
-        )
-
-        print("DATA RECEIVED:", count, "/", len(SYMBOLS))
-
-        if count == len(SYMBOLS):
-            send_report()
+        check_funding(symbol, rate)
 
     except Exception as e:
 
-        print("MESSAGE ERROR:", e)
+        print("MESSAGE ERROR:", str(e))
 
 
-# =====================================
-# CONNECTION
-# =====================================
+# ==========================================
+# WEBSOCKET EVENTS
+# ==========================================
 
 def on_open(socket):
 
     print("CONNECTED TO BINANCE")
-    print("WAITING FOR 8 FUNDING RATES...")
-
-    timer = threading.Timer(30, send_report)
-    timer.daemon = True
-    timer.start()
+    print("REALTIME FUNDING MONITOR ACTIVE")
+    print("MONITORING:", len(SYMBOLS), "COINS")
 
 
 def on_error(socket, error):
 
-    print("WEBSOCKET ERROR:", error)
+    print("WEBSOCKET ERROR:", str(error))
 
 
 def on_close(socket, code, message):
@@ -189,26 +226,90 @@ def on_close(socket, code, message):
     print("WEBSOCKET CLOSED:", code, message)
 
 
-# =====================================
-# START
-# =====================================
+# ==========================================
+# STOP MONITOR
+# ==========================================
 
-print("====================================")
-print("BINANCE FUNDING RATE TEST")
-print("MONITORING:", len(SYMBOLS), "COINS")
-print("====================================")
+def stop_monitor():
 
-ws = websocket.WebSocketApp(
-    WS_URL,
-    on_open=on_open,
-    on_message=on_message,
-    on_error=on_error,
-    on_close=on_close
-)
+    print("MONITORING TIME FINISHED")
 
-ws.run_forever(
-    ping_interval=20,
-    ping_timeout=10
-)
+    stop_event.set()
 
-print("TEST FINISHED")
+    if ws:
+        ws.close()
+
+
+# ==========================================
+# MAIN
+# ==========================================
+
+def main():
+
+    global previous, ws
+
+    previous = load_state()
+
+    print("====================================")
+    print("BINANCE FUNDING ALERT")
+    print("COINS:", len(SYMBOLS))
+    print("DURATION:", RUN_SECONDS, "SECONDS")
+    print("====================================")
+
+    # Create state file if it does not exist
+    save_state()
+
+    timer = threading.Timer(
+        RUN_SECONDS,
+        stop_monitor
+    )
+
+    timer.daemon = True
+    timer.start()
+
+    try:
+
+        while not stop_event.is_set():
+
+            remaining = RUN_SECONDS - (
+                time.monotonic() - start_time
+            )
+
+            if remaining <= 0:
+                break
+
+            ws = websocket.WebSocketApp(
+                WS_URL,
+                on_open=on_open,
+                on_message=on_message,
+                on_error=on_error,
+                on_close=on_close
+            )
+
+            ws.run_forever(
+                ping_interval=20,
+                ping_timeout=10
+            )
+
+            if not stop_event.is_set():
+
+                print("RECONNECTING IN 5 SECONDS...")
+
+                stop_event.wait(5)
+
+    finally:
+
+        stop_event.set()
+        timer.cancel()
+
+        if ws:
+            ws.close()
+
+        save_state()
+
+        print("FUNDING STATE SAVED")
+        print("MONITOR FINISHED")
+
+
+if __name__ == "__main__":
+    main()
